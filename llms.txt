@@ -1,0 +1,111 @@
+# @zakkster/lite-search
+
+> Fuzzy search over a @zakkster/lite-store array with an index that maintains itself incrementally. Trigram candidate generation, bounded zero-allocation Levenshtein ranking, weighted multi-field scoring, optional stop-words. A derived, read-only view of your array. Zero runtime dependencies. Single ESM file plus TypeScript types.
+
+## Mental model
+
+- lite-search is a DERIVED VIEW of a lite-store array. It never mutates your data and exposes NO imperative add/remove/update. You mutate the array; the index reconciles itself.
+- Index = a trigram map `gram -> Set<itemId>` for candidate generation, plus per-item normalized field text/tokens for ranking.
+- It stays in sync via two channels:
+  1. add/remove: caught automatically by subscribing to the lite-store `length` signal (ONE signal, scales to any N).
+  2. in-place field edits (no length change): picked up on the next `sync()` call (or next length change). A one-shot `search(string)` reconciles first, so it always sees the latest.
+- WHY length-tracking and not per-field tracking: lite-store's per-field signals live in a fixed-capacity reactive pool; subscribing to every field of a large collection would exhaust it. Length-tracking + explicit `sync()` is pool-safe and keeps the data flow unidirectional.
+
+## Install
+
+npm install @zakkster/lite-search @zakkster/lite-store @zakkster/lite-signal
+
+peerDependencies: @zakkster/lite-store ^1.0.0, @zakkster/lite-signal ^1.1.3
+
+## Exports
+
+- `createSearchIndex(items, options) -> SearchIndex` (default-ish factory)
+- `SearchError` (Error subclass; `.code` is "not_array" | "misconfigured")
+- `STOP_WORDS_EN` (ReadonlySet<string>; a small default English stop-word set)
+
+## createSearchIndex(items, options)
+
+- `items`: MUST be an array (or array-like with numeric `.length`). A lite-store array or a plain array. Throws SearchError("not_array") otherwise. With a plain array there is no length signal, so use `search()`/`sync()` (manual mode).
+- `options.fields: string[]` (required): fields to index. Array-valued fields are joined with spaces. Missing/null fields are tolerated. The fields array is defensively copied.
+- `options.weights?: Record<string, number>` (default 1 each): per-field score multipliers.
+- `options.fuzziness?: number` (default 0.3): max Levenshtein ratio. Per query token, maxDistance = round(fuzziness * token.length). fuzziness 0 disables fuzzy matching (exact/prefix/substring only).
+- `options.limit?: number` (default 20): max results.
+- `options.stopWords?: Iterable<string>` (default none): dropped from indexed text and from queries. Pass STOP_WORDS_EN or your own Set/array. The filter predicate is hoisted once per index, not allocated per query.
+- `options.identify?: (item) => string | number` (default object identity via a WeakMap): stable id per item. REQUIRED if items are primitives. With object identity, replacing an item object = remove old + add new; mutating in place keeps identity. Falsy ids (0, "") are accepted; null/undefined throws SearchError("misconfigured").
+
+## SearchIndex members
+
+- `query(q)`:
+  - if `q` is a function (a lite-signal getter): returns a reactive `computed` results signal. Recomputes when the query signal changes, when items are added/removed (length channel), or after `sync()`.
+  - if `q` is a string: returns a one-shot `SearchResult[]` array (NOT reactive).
+- `search(query: string) -> SearchResult[]`: imperative one-shot; reconciles first.
+- `sync() -> boolean`: force a reconcile (call after in-place property edits to existing items). Returns whether the index changed.
+- `size: number`: indexed item count.
+- `stats() -> { items: number, grams: number }`.
+- `dispose() -> void`: release the length subscription and internal version signal; clears the index. IDEMPOTENT. After dispose, every other method is a no-op: search()/query(string) return [], query(signal) returns a stable accessor yielding [], sync() returns false. No method will rebuild the index post-dispose.
+
+## SearchResult
+
+{ item, id, score }
+- `item`: the current object from your array (the raw object, not a tracking proxy). Mutating it after the result is returned is visible the next time it shows up in a result (after the index reconciles to that change).
+- `id`: from `identify`, or an internal auto id.
+- `score`: number, higher is more relevant; aggregated across fields (see Ranking).
+
+## Query pipeline
+
+1. normalize query (lowercase, strip diacritics).
+2. tokenize; drop stop-words (if a query is only stop-words, it still searches on the original tokens).
+3. rolling 3-grams (space-padded).
+4. gather candidates from the trigram index (items sharing query grams).
+5. prune by trigram overlap (a similarity threshold; drops incidental single-gram overlap).
+6. score each candidate per field: see Ranking.
+7. sort by score desc; slice to `limit`.
+
+## Ranking
+
+Per query-token, best match against a field token: exact=1, prefix=0.9, substring=0.7, else bounded Levenshtein within the budget = 0.6*(1 - distance/(maxDistance+1)). These per-token best scores are AVERAGED across the query tokens to give the per-field contribution, which is multiplied by `weights[field]` and summed across fields.
+
+## Incremental indexing
+
+- `reconcile()` walks the array once, comparing each item and each indexed field by REFERENCE EQUALITY. New -> trigram + insert. Removed -> drop. Changed field reference -> re-trigram only that field. O(N) reference scan + O(changed) trigram work.
+- Per-item gram REFCOUNTS handle grams shared across fields: an item leaves a gram's posting set only when no field of it produces that gram anymore. Editing one field cannot wrongly evict an item that another field still supports.
+
+## Levenshtein (zero-GC hot path)
+
+- Two reused closure-scoped Int32Array rows (grow-only), banded by the fuzziness budget with a row-minimum early-exit and a length-difference prune.
+- Allocates nothing per candidate. Verified under --expose-gc by test/07-zero-gc.test.mjs (run via `npm run test:gc`): ~0 bytes/query retained on the steady-state query path. The only query-path allocations are the query's own tokens/grams and the results array.
+
+## Trigram limitation (important)
+
+- Candidate generation requires shared trigrams (same as PostgreSQL pg_trgm). Typos that preserve trigram overlap are found and ranked by Levenshtein (frothr -> frother, galxy -> galaxy, kiten -> kitten). A pathological transposition that destroys all overlap (mlik vs milk) is NOT found, by design. Levenshtein ranks trigram-surfaced candidates; it is not a global fallback.
+
+## Performance notes
+
+- Query: trigram lookup + overlap prune + bounded Levenshtein on the candidate set.
+- Add/remove: automatic, but each triggers an O(N) reference reconcile (the length signal does not say which item changed). Re-trigrams only the changed item. Batch large mutations and call sync() once.
+
+## Examples
+
+```js
+import { store } from "@zakkster/lite-store";
+import { signal, effect } from "@zakkster/lite-signal";
+import { createSearchIndex, STOP_WORDS_EN } from "@zakkster/lite-search";
+
+const items = store([{ id: 1, title: "Buy milk", body: "whole milk", tags: ["errand"] }]);
+const search = createSearchIndex(items, { fields: ["title", "body", "tags"], weights: { title: 3, body: 1, tags: 2 }, fuzziness: 0.3, stopWords: STOP_WORDS_EN });
+
+// reactive
+const q = signal("milk");
+const results = search.query(q);
+effect(() => console.log(results()));
+
+items.push({ id: 2, title: "Milk frother" });  // results update automatically (length channel)
+items[0].title = "Buy oat milk"; search.sync(); // in-place edit: needs sync()
+
+// one-shot
+search.search("frothr"); // fuzzy match for "frother"
+```
+
+## License
+
+MIT, Copyright Zahary Shinikchiev.

@@ -1,0 +1,1466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>lite-search // reactive fuzzy index</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap"
+          rel="stylesheet">
+
+    <script type="importmap">
+{
+  "imports": {
+    "@zakkster/lite-signal": "https://esm.sh/@zakkster/lite-signal@1.1.4",
+    "@zakkster/lite-store": "https://esm.sh/@zakkster/lite-store@1.0.0?external=@zakkster/lite-signal",
+    "@zakkster/lite-search": "../Search.js",
+    "@zakkster/lite-debounce": "https://esm.sh/@zakkster/lite-debounce@1.0.2?external=@zakkster/lite-signal"
+  }
+}
+    </script>
+
+    <style>
+        :root {
+            --bg: #080b0d;
+            --bg2: #0b1013;
+            --panel: #0c1215;
+            --panel2: #0e161a;
+            --ink: #d2efe2;
+            --dim: #6d847a;
+            --faint: #46554e;
+            --line: rgba(120, 170, 145, 0.13);
+            --line2: rgba(120, 170, 145, 0.22);
+            --green: #5fe39f;
+            --green-soft: rgba(95, 227, 159, 0.55);
+            --green-ghost: rgba(95, 227, 159, 0.10);
+            --amber: #f5b942;
+            --amber-soft: rgba(245, 185, 66, 0.5);
+            --amber-ghost: rgba(245, 185, 66, 0.12);
+            --teal: #54c8d6;
+            --red: #ff6b6b;
+            --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        }
+
+        * {
+            box-sizing: border-box
+        }
+
+        html, body {
+            margin: 0
+        }
+
+        body {
+            background: radial-gradient(1200px 600px at 80% -10%, rgba(95, 227, 159, 0.05), transparent 60%),
+            linear-gradient(180deg, var(--bg2), var(--bg));
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 13px;
+            line-height: 1.5;
+            min-height: 100vh;
+            overflow-x: hidden;
+            background-attachment: fixed;
+        }
+
+        /* faint grid + scanlines + vignette */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            background-image: linear-gradient(var(--green-ghost) 1px, transparent 1px),
+            linear-gradient(90deg, var(--green-ghost) 1px, transparent 1px);
+            background-size: 42px 42px;
+            opacity: .5;
+            mask-image: radial-gradient(circle at 50% 30%, #000 40%, transparent 95%);
+        }
+
+        body::after {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 50;
+            background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.16) 3px);
+            mix-blend-mode: multiply;
+            opacity: .5;
+        }
+
+        .wrap {
+            position: relative;
+            z-index: 1;
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 18px 20px 40px
+        }
+
+        .lbl {
+            font-size: 9.5px;
+            letter-spacing: .18em;
+            text-transform: uppercase;
+            color: var(--faint)
+        }
+
+        /* header */
+        .bar {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 18px;
+            flex-wrap: wrap;
+            padding-bottom: 14px;
+            border-bottom: 1px solid var(--line);
+            margin-bottom: 18px
+        }
+
+        .brand {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            animation: rise .5s ease both
+        }
+
+        .logo {
+            font-weight: 800;
+            font-size: 22px;
+            letter-spacing: .01em;
+            color: var(--green);
+            text-shadow: 0 0 18px rgba(95, 227, 159, .45)
+        }
+
+        .logo b {
+            color: var(--ink)
+        }
+
+        .tag {
+            font-size: 11px;
+            color: var(--dim)
+        }
+
+        .readout {
+            display: flex;
+            align-items: flex-end;
+            gap: 18px;
+            flex-wrap: wrap;
+            animation: rise .5s .05s ease both
+        }
+
+        .stat {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 54px
+        }
+
+        .stat b {
+            font-weight: 700;
+            font-size: 16px;
+            color: var(--green);
+            text-shadow: 0 0 12px rgba(95, 227, 159, .3);
+            font-variant-numeric: tabular-nums
+        }
+
+        .seed {
+            display: flex;
+            flex-direction: column;
+            gap: 4px
+        }
+
+        .seg {
+            display: flex;
+            border: 1px solid var(--line2);
+            border-radius: 6px;
+            overflow: hidden
+        }
+
+        .seg button {
+            background: transparent;
+            color: var(--dim);
+            border: 0;
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 5px 9px;
+            cursor: pointer;
+            border-right: 1px solid var(--line);
+            transition: .15s
+        }
+
+        .seg button:last-child {
+            border-right: 0
+        }
+
+        .seg button:hover {
+            color: var(--ink);
+            background: var(--green-ghost)
+        }
+
+        .seg button.on {
+            background: rgba(95, 227, 159, .16);
+            color: var(--green);
+            text-shadow: 0 0 10px rgba(95, 227, 159, .4)
+        }
+
+        /* layout */
+        .grid {
+            display: grid;
+            grid-template-columns: 1.08fr 1fr;
+            gap: 16px
+        }
+
+        @media (max-width: 920px) {
+            .grid {
+                grid-template-columns: 1fr
+            }
+        }
+
+        .panel {
+            position: relative;
+            background: linear-gradient(180deg, var(--panel2), var(--panel));
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 15px 16px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, .02), 0 16px 40px -28px rgba(0, 0, 0, .9);
+            animation: rise .55s ease both
+        }
+
+        .panel:nth-child(2) {
+            animation-delay: .06s
+        }
+
+        .perf-panel {
+            margin-top: 16px;
+            animation-delay: .12s
+        }
+
+        h2 {
+            margin: 0 0 12px;
+            font-size: 10px;
+            letter-spacing: .2em;
+            text-transform: uppercase;
+            color: var(--dim);
+            display: flex;
+            align-items: center;
+            gap: 8px
+        }
+
+        h2::before {
+            content: "";
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--green);
+            box-shadow: 0 0 10px var(--green)
+        }
+
+        h2 .sub {
+            color: var(--faint);
+            letter-spacing: .05em;
+            text-transform: none;
+            font-size: 10px
+        }
+
+        /* query */
+        #q {
+            width: 100%;
+            background: #070a0c;
+            border: 1px solid var(--line2);
+            border-radius: 8px;
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 17px;
+            padding: 12px 14px;
+            caret-color: var(--green);
+            outline: none;
+            transition: .18s;
+            letter-spacing: .01em
+        }
+
+        #q::placeholder {
+            color: var(--faint)
+        }
+
+        #q:focus {
+            border-color: var(--green-soft);
+            box-shadow: 0 0 0 3px rgba(95, 227, 159, .10), 0 0 24px -6px rgba(95, 227, 159, .4)
+        }
+
+        .qmeta {
+            font-size: 10px;
+            color: var(--faint);
+            margin: 7px 2px 12px
+        }
+
+        .qmeta b {
+            color: var(--green-soft)
+        }
+
+        .pipeline {
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 9px 11px;
+            margin-bottom: 14px;
+            background: rgba(0, 0, 0, .18)
+        }
+
+        .pl-row {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            padding: 3px 0
+        }
+
+        .pl-row label {
+            flex: 0 0 64px;
+            font-size: 9.5px;
+            letter-spacing: .16em;
+            text-transform: uppercase;
+            color: var(--faint)
+        }
+
+        .pl-row code {
+            color: var(--teal);
+            font-size: 12px;
+            word-break: break-all
+        }
+
+        .grams {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px
+        }
+
+        .gram {
+            font-size: 11px;
+            padding: 1px 6px;
+            border: 1px solid var(--line2);
+            border-radius: 4px;
+            color: var(--green);
+            background: var(--green-ghost);
+            white-space: pre
+        }
+
+        .results {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            max-height: 430px;
+            overflow: auto
+        }
+
+        .res {
+            display: grid;
+            grid-template-columns: 22px 1fr;
+            gap: 9px;
+            padding: 9px 10px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, .012);
+            animation: pop .26s ease both
+        }
+
+        .res .rank {
+            color: var(--faint);
+            font-size: 11px;
+            font-weight: 700;
+            text-align: right;
+            padding-top: 2px
+        }
+
+        .res .title {
+            color: var(--ink);
+            font-weight: 700;
+            font-size: 13.5px
+        }
+
+        .res .body {
+            color: var(--dim);
+            font-size: 11.5px;
+            margin: 2px 0 5px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap
+        }
+
+        .res .tags {
+            display: flex;
+            gap: 5px;
+            flex-wrap: wrap;
+            margin-bottom: 7px
+        }
+
+        .tagc {
+            font-size: 9.5px;
+            color: var(--dim);
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            padding: 0 5px
+        }
+
+        mark {
+            background: rgba(245, 185, 66, .20);
+            color: var(--amber);
+            border-radius: 2px;
+            padding: 0 1px
+        }
+
+        .scorebar {
+            display: flex;
+            align-items: center;
+            gap: 8px
+        }
+
+        .track {
+            flex: 1;
+            height: 5px;
+            background: rgba(255, 255, 255, .05);
+            border-radius: 3px;
+            overflow: hidden
+        }
+
+        .track .fill {
+            height: 100%;
+            border-radius: 3px;
+            transition: width .35s cubic-bezier(.2, .7, .2, 1)
+        }
+
+        .fill.green {
+            background: linear-gradient(90deg, rgba(95, 227, 159, .4), var(--green));
+            box-shadow: 0 0 10px rgba(95, 227, 159, .4)
+        }
+
+        .fill.amber {
+            background: linear-gradient(90deg, rgba(245, 185, 66, .4), var(--amber));
+            box-shadow: 0 0 10px rgba(245, 185, 66, .35)
+        }
+
+        .badge {
+            font-size: 9.5px;
+            letter-spacing: .04em;
+            padding: 1px 6px;
+            border-radius: 4px;
+            border: 1px solid currentColor;
+            white-space: nowrap
+        }
+
+        .b-exact {
+            color: var(--green)
+        }
+
+        .b-prefix {
+            color: var(--green-soft)
+        }
+
+        .b-sub {
+            color: var(--teal)
+        }
+
+        .b-fuzzy {
+            color: var(--amber)
+        }
+
+        .score-n {
+            color: var(--green);
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+            min-width: 34px;
+            text-align: right
+        }
+
+        .empty {
+            color: var(--faint);
+            font-size: 12px;
+            padding: 14px 4px;
+            text-align: center
+        }
+
+        /* dataset */
+        .add {
+            display: grid;
+            grid-template-columns: 1fr 1fr auto;
+            gap: 6px;
+            margin-bottom: 8px
+        }
+
+        .add input {
+            background: #070a0c;
+            border: 1px solid var(--line2);
+            border-radius: 6px;
+            color: var(--ink);
+            font-family: var(--mono);
+            font-size: 12px;
+            padding: 7px 9px;
+            outline: none;
+            min-width: 0
+        }
+
+        .add input:focus {
+            border-color: var(--green-soft)
+        }
+
+        #add-title {
+            grid-column: 1 / 3
+        }
+
+        #add-tags {
+            grid-column: 1 / 3
+        }
+
+        #add-btn {
+            grid-row: 1 / 3;
+            grid-column: 3;
+            background: rgba(95, 227, 159, .14);
+            color: var(--green);
+            border: 1px solid var(--green-soft);
+            border-radius: 6px;
+            font-family: var(--mono);
+            font-weight: 700;
+            padding: 0 16px;
+            cursor: pointer;
+            transition: .15s
+        }
+
+        #add-btn:hover {
+            background: rgba(95, 227, 159, .26);
+            box-shadow: 0 0 18px -4px rgba(95, 227, 159, .5)
+        }
+
+        .hint {
+            font-size: 10px;
+            color: var(--faint);
+            margin: 4px 2px 10px
+        }
+
+        .hint code {
+            color: var(--amber);
+            background: var(--amber-ghost);
+            padding: 0 4px;
+            border-radius: 3px
+        }
+
+        .sync-wrap {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 11px;
+            border: 1px solid var(--amber-soft);
+            background: var(--amber-ghost);
+            border-radius: 8px;
+            margin-bottom: 10px;
+            animation: pulseBox 1.4s ease-in-out infinite
+        }
+
+        .sync-wrap.hidden {
+            display: none
+        }
+
+        .stale {
+            font-size: 11px;
+            color: var(--amber);
+            letter-spacing: .04em
+        }
+
+        .stale b {
+            font-weight: 800
+        }
+
+        #sync-btn {
+            background: var(--amber);
+            color: #1a1206;
+            border: 0;
+            border-radius: 6px;
+            font-family: var(--mono);
+            font-weight: 800;
+            padding: 6px 16px;
+            cursor: pointer;
+            box-shadow: 0 0 18px -3px rgba(245, 185, 66, .6)
+        }
+
+        #sync-btn:hover {
+            filter: brightness(1.1)
+        }
+
+        .dataset {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            max-height: 392px;
+            overflow: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 6px
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 1fr auto;
+            gap: 8px;
+            align-items: start;
+            padding: 8px 10px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, .012)
+        }
+
+        .row.edited {
+            border-color: var(--amber-soft);
+            background: var(--amber-ghost)
+        }
+
+        .row .titin {
+            width: 100%;
+            background: transparent;
+            border: 0;
+            border-bottom: 1px dashed transparent;
+            color: var(--ink);
+            font-family: var(--mono);
+            font-weight: 700;
+            font-size: 13px;
+            padding: 1px 0;
+            outline: none
+        }
+
+        .row .titin:focus, .row .titin:hover {
+            border-bottom-color: var(--line2)
+        }
+
+        .row.edited .titin {
+            color: var(--amber)
+        }
+
+        .row .rbody {
+            color: var(--dim);
+            font-size: 11px;
+            margin-top: 3px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap
+        }
+
+        .row .rtags {
+            display: flex;
+            gap: 4px;
+            flex-wrap: wrap;
+            margin-top: 5px
+        }
+
+        .rm {
+            background: transparent;
+            border: 1px solid var(--line2);
+            color: var(--faint);
+            border-radius: 5px;
+            width: 24px;
+            height: 24px;
+            line-height: 1;
+            font-size: 15px;
+            cursor: pointer;
+            transition: .15s;
+            flex: 0 0 auto
+        }
+
+        .rm:hover {
+            color: var(--red);
+            border-color: var(--red)
+        }
+
+        .more {
+            font-size: 10.5px;
+            color: var(--faint);
+            margin-top: 8px;
+            text-align: center
+        }
+
+        /* perf */
+        .perf-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            align-items: center
+        }
+
+        @media (max-width: 920px) {
+            .perf-grid {
+                grid-template-columns: 1fr
+            }
+        }
+
+        .bar-row {
+            display: grid;
+            grid-template-columns: 84px 1fr 70px;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px
+        }
+
+        .bar-row label {
+            font-size: 10px;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+            color: var(--dim)
+        }
+
+        .bar-row .track {
+            height: 14px
+        }
+
+        .bar-row b {
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+            color: var(--ink)
+        }
+
+        .speedup {
+            font-size: 12px;
+            color: var(--dim);
+            margin-top: 6px
+        }
+
+        .speedup b {
+            font-size: 20px;
+            color: var(--green);
+            text-shadow: 0 0 14px rgba(95, 227, 159, .4);
+            font-weight: 800
+        }
+
+        .perf-note {
+            font-size: 10.5px;
+            color: var(--faint);
+            margin-top: 4px
+        }
+
+        .scope-wrap {
+            display: flex;
+            flex-direction: column;
+            gap: 6px
+        }
+
+        #scope {
+            width: 100%;
+            height: 140px;
+            display: block;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: #060809
+        }
+
+        .scope-label {
+            font-size: 9.5px;
+            letter-spacing: .1em;
+            text-transform: uppercase;
+            color: var(--faint);
+            text-align: center
+        }
+
+        .foot {
+            margin-top: 24px;
+            padding-top: 14px;
+            border-top: 1px solid var(--line);
+            font-size: 10px;
+            color: var(--faint);
+            text-align: center
+        }
+
+        .foot b {
+            color: var(--green-soft)
+        }
+
+        @keyframes rise {
+            from {
+                opacity: 0;
+                transform: translateY(10px)
+            }
+            to {
+                opacity: 1;
+                transform: none
+            }
+        }
+
+        @keyframes pop {
+            from {
+                opacity: 0;
+                transform: translateY(5px) scale(.99)
+            }
+            to {
+                opacity: 1;
+                transform: none
+            }
+        }
+
+        @keyframes pulseBox {
+            0%, 100% {
+                box-shadow: 0 0 0 0 rgba(245, 185, 66, .0)
+            }
+            50% {
+                box-shadow: 0 0 22px -4px rgba(245, 185, 66, .45)
+            }
+        }
+
+        @keyframes flash {
+            from {
+                background: rgba(95, 227, 159, .18)
+            }
+            to {
+                background: transparent
+            }
+        }
+
+        .flash {
+            animation: flash .7s ease
+        }
+
+        ::-webkit-scrollbar {
+            width: 9px;
+            height: 9px
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: rgba(95, 227, 159, .18);
+            border-radius: 5px
+        }
+
+        ::-webkit-scrollbar-track {
+            background: transparent
+        }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <header class="bar">
+        <div class="brand">
+            <div class="logo">lite<b>-</b>search</div>
+            <div class="tag">reactive fuzzy index // trigram candidates + bounded Levenshtein // a derived view of a
+                lite-store
+            </div>
+        </div>
+        <div class="readout">
+            <div class="stat"><span class="lbl">items</span><b id="st-items">0</b></div>
+            <div class="stat"><span class="lbl">grams</span><b id="st-grams">0</b></div>
+            <div class="stat"><span class="lbl">query</span><b id="st-qtime">--</b></div>
+            <div class="seed">
+                <span class="lbl">dataset size</span>
+                <div class="seg" id="seg">
+                    <button data-n="50">50</button>
+                    <button data-n="500" class="on">500</button>
+                    <button data-n="2000">2000</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="grid">
+        <section class="panel">
+            <h2>query</h2>
+            <input id="q" placeholder="search as you type ... try: milk, galaxy, coffee, brake" autocomplete="off"
+                   spellcheck="false">
+            <div class="qmeta">search-as-you-type, debounced 110ms via <b>@zakkster/lite-debounce</b> &middot; typos
+                welcome (frothr, galxy, brak)
+            </div>
+            <div class="pipeline">
+                <div class="pl-row"><label>normalized</label><code id="pl-norm">--</code></div>
+                <div class="pl-row"><label>trigrams</label>
+                    <div id="pl-grams" class="grams"></div>
+                </div>
+                <div class="pl-row"><label>results</label><code id="pl-count">0</code></div>
+            </div>
+            <ol id="results" class="results"></ol>
+        </section>
+
+        <section class="panel">
+            <h2>dataset <span class="sub">your lite-store array (the single source of truth)</span></h2>
+            <div class="add">
+                <input id="add-title" placeholder="title">
+                <input id="add-body" placeholder="body">
+                <input id="add-tags" placeholder="tags (space separated)">
+                <button id="add-btn">add</button>
+            </div>
+            <div class="hint">adds &amp; removes reconcile automatically (length channel). editing a title in place
+                needs <code>sync()</code>.
+            </div>
+            <div id="sync-wrap" class="sync-wrap hidden">
+                <span class="stale">index stale &mdash; <b id="stale-n">0</b> in-place edit(s) not yet reconciled</span>
+                <button id="sync-btn">sync()</button>
+            </div>
+            <ul id="dataset" class="dataset"></ul>
+            <div id="more" class="more"></div>
+        </section>
+    </main>
+
+    <section class="panel perf-panel">
+        <h2>incremental reconcile vs full rebuild <span class="sub">measured live on every mutation &middot; full rebuild = what Fuse.js does on every change</span>
+        </h2>
+        <div class="perf-grid">
+            <div>
+                <div class="bar-row"><label>reconcile</label>
+                    <div class="track">
+                        <div id="bar-rec" class="fill green" style="width:0"></div>
+                    </div>
+                    <b id="rec-ms">--</b></div>
+                <div class="bar-row"><label>full rebuild</label>
+                    <div class="track">
+                        <div id="bar-reb" class="fill amber" style="width:0"></div>
+                    </div>
+                    <b id="reb-ms">--</b></div>
+                <div class="speedup">incremental is <b id="speedup">--</b></div>
+                <div class="perf-note" id="perf-note">add, remove, or edit + sync an item to compare. crank the dataset
+                    size up to 2000 and watch the gap widen.
+                </div>
+            </div>
+            <div class="scope-wrap">
+                <canvas id="scope"></canvas>
+                <div class="scope-label">activity scope &middot; query (green) + reconcile (amber) latency,
+                    microseconds
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <footer class="foot">
+        single page &middot; ES modules via <b>importmap</b> &middot; imports the real <b>@zakkster/lite-search</b>, <b>lite-store</b>,
+        <b>lite-signal</b> &amp; <b>lite-debounce</b> source &middot; no build step &middot; run over http (e.g. <b>npx
+        serve</b>)
+    </footer>
+</div>
+
+<script type="module">
+    import {store, unwrap} from "@zakkster/lite-store";
+    import {signal, effect} from "@zakkster/lite-signal";
+    import {createSearchIndex} from "@zakkster/lite-search";
+    import {debounce} from "@zakkster/lite-debounce";
+
+    /* ---- config ---- */
+    const OPTS = {fields: ["title", "body", "tags"], weights: {title: 3, body: 1, tags: 2}, fuzziness: 0.34, limit: 12};
+    const VISIBLE = 60;
+
+    /* ---- text helpers (mirror lite-search, for the pipeline view + match analysis only) ---- */
+    const normalize = (s) => String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const tokenize = (n) => n.split(/[^a-z0-9]+/).filter(Boolean);
+
+    function gramsOf(text) {
+        const s = " " + text + " ";
+        const out = [];
+        for (let i = 0; i + 3 <= s.length; i++) out.push(s.slice(i, i + 3));
+        return out;
+    }
+
+    function lev(a, b, maxD) {
+        const la = a.length, lb = b.length;
+        if (Math.abs(la - lb) > maxD) return maxD + 1;
+        let prev = new Array(lb + 1), cur = new Array(lb + 1);
+        for (let j = 0; j <= lb; j++) prev[j] = j;
+        for (let i = 1; i <= la; i++) {
+            cur[0] = i;
+            let rm = i;
+            const ai = a.charCodeAt(i - 1);
+            for (let j = 1; j <= lb; j++) {
+                const c = ai === b.charCodeAt(j - 1) ? 0 : 1;
+                let m = prev[j] + 1;
+                const d = cur[j - 1] + 1;
+                if (d < m) m = d;
+                const s = prev[j - 1] + c;
+                if (s < m) m = s;
+                cur[j] = m;
+                if (m < rm) rm = m;
+            }
+            if (rm > maxD) return maxD + 1;
+            const t = prev;
+            prev = cur;
+            cur = t;
+        }
+        return prev[lb] <= maxD ? prev[lb] : maxD + 1;
+    }
+
+    // Per-item normalized-token cache. lite-search keeps its token/trigram caches
+    // private (and rightly so), so the demo would otherwise re-run normalize +
+    // tokenize on every field of every result on every update. Compute once per
+    // item, reuse across queries; invalidate on edit (commitEdit) and per seed.
+    let tokCache = new WeakMap();
+
+    function fieldToks(item, field) {
+        let entry = tokCache.get(item);
+        if (entry === undefined) {
+            entry = {};
+            tokCache.set(item, entry);
+        }
+        let t = entry[field];
+        if (t === undefined) {
+            let v = item[field];
+            v = v == null ? "" : Array.isArray(v) ? v.join(" ") : String(v);
+            t = tokenize(normalize(v));
+            entry[field] = t;
+        }
+        return t;
+    }
+
+    // best (field, tier, distance) for a result, mirroring lite-search's scoring tiers
+    function explain(item, qtokens) {
+        let best = {tier: "none", field: "", dist: 0, rank: -1};
+        const rankOf = {exact: 4, prefix: 3, sub: 2, fuzzy: 1, none: 0};
+        for (const field of OPTS.fields) {
+            const ftoks = fieldToks(item, field);
+            if (ftoks.length === 0) continue;
+            for (const qt of qtokens) {
+                const maxD = Math.round(OPTS.fuzziness * qt.length);
+                for (const ft of ftoks) {
+                    let tier = "none", dist = 0;
+                    if (ft === qt) tier = "exact";
+                    else {
+                        const idx = ft.indexOf(qt);
+                        if (idx === 0) tier = "prefix"; else if (idx > 0) tier = "sub";
+                        else if (maxD > 0) {
+                            const dd = lev(qt, ft, maxD);
+                            if (dd <= maxD) {
+                                tier = "fuzzy";
+                                dist = dd;
+                            }
+                        }
+                    }
+                    if (rankOf[tier] > best.rank) best = {tier, field, dist, rank: rankOf[tier]};
+                    if (best.rank === 4) return best;
+                }
+            }
+        }
+        return best;
+    }
+
+    /* ---- dataset ---- */
+    const CURATED = [
+        {
+            title: "Buy oat milk",
+            body: "whole oat milk and almond milk from the corner store",
+            tags: ["errand", "groceries"]
+        },
+        {
+            title: "Milk frother review",
+            body: "comparing milk frothers for a flat white and latte",
+            tags: ["kitchen", "coffee"]
+        },
+        {
+            title: "Galaxy poster print",
+            body: "a large photo of a spiral galaxy for the living room wall",
+            tags: ["design", "decor"]
+        },
+        {
+            title: "Fix the bike brake",
+            body: "replace the brake pads and tighten the chain this weekend",
+            tags: ["repair", "bike"]
+        },
+        {
+            title: "Order coffee beans",
+            body: "single origin coffee beans, a medium roast for the espresso",
+            tags: ["coffee", "groceries"]
+        },
+        {
+            title: "Read a sci-fi book",
+            body: "the one about a galaxy spanning empire and old robots",
+            tags: ["leisure", "reading"]
+        },
+        {
+            title: "Plan the team offsite",
+            body: "book a venue downtown and schedule the planning workshop",
+            tags: ["work", "planning"]
+        },
+        {title: "Water the plants", body: "the ferns and the basil on the kitchen window", tags: ["home", "plants"]},
+        {
+            title: "Renew the passport",
+            body: "fill the form and book an appointment for next month",
+            tags: ["admin", "travel"]
+        },
+        {
+            title: "Practice guitar",
+            body: "learn the chords for the new song before the weekend",
+            tags: ["music", "hobby"]
+        },
+    ];
+    const VOCAB = ("project report budget review meeting deadline invoice client vendor server backup deploy release branch merge ticket sprint backlog design layout palette render canvas shader buffer signal stream packet socket cache index query schema migrate cluster region archive sample metric latency throttle window timer worker module export import bundle assets fonts colors gradient noise texture sweep trace amber phosphor orbit comet nebula planet rocket sensor antenna circuit battery voltage current resistor capacitor garden harvest basil thyme pepper onion garlic ginger lemon almond walnut coffee espresso roast kettle frother latte ").split(" ").filter(Boolean);
+
+    function rng(seed) {
+        let a = seed >>> 0;
+        return () => {
+            a |= 0;
+            a = (a + 0x6d2b79f5) | 0;
+            let t = Math.imul(a ^ (a >>> 15), 1 | a);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+    }
+
+    const pick = (r) => VOCAB[(r() * VOCAB.length) | 0];
+    let nextId = 1;
+
+    function buildDataset(n) {
+        nextId = 1;
+        const r = rng(0xC0FFEE);
+        const out = CURATED.map((c) => ({id: nextId++, title: c.title, body: c.body, tags: c.tags.slice()}));
+        while (out.length < n) {
+            const tn = 2 + ((r() * 2) | 0), bn = 7 + ((r() * 7) | 0);
+            let title = "", body = "", tags = [];
+            for (let i = 0; i < tn; i++) title += (i ? " " : "") + pick(r);
+            for (let i = 0; i < bn; i++) body += (i ? " " : "") + pick(r);
+            for (let i = 0, tc = 1 + ((r() * 2) | 0); i < tc; i++) tags.push(pick(r));
+            out.push({id: nextId++, title, body, tags});
+        }
+        return out;
+    }
+
+    /* ---- DOM ---- */
+    const $ = (id) => document.getElementById(id);
+    const elQ = $("q"), elResults = $("results"), elDataset = $("dataset"), elMore = $("more");
+    const elPlNorm = $("pl-norm"), elPlGrams = $("pl-grams"), elPlCount = $("pl-count");
+    const elStItems = $("st-items"), elStGrams = $("st-grams"), elStQ = $("st-qtime");
+    const elSyncWrap = $("sync-wrap"), elStaleN = $("stale-n"), elDataPanel = elDataset.closest(".panel");
+    const elBarRec = $("bar-rec"), elBarReb = $("bar-reb"), elRecMs = $("rec-ms"), elRebMs = $("reb-ms"),
+        elSpeedup = $("speedup"), elPerfNote = $("perf-note");
+    const setText = (el, v) => {
+        if (el.textContent !== v) el.textContent = v;
+    };
+    const esc = (s) => s.replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+    const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const fmtMs = (ms) => ms < 1 ? Math.round(ms * 1000) + " \u00b5s" : ms.toFixed(2) + " ms";
+    const fmtInt = (n) => n.toLocaleString();
+
+    function highlight(text, qtokens) {
+        const e = esc(text);
+        const toks = qtokens.filter((t) => t.length >= 2).map(escRe);
+        if (!toks.length) return e;
+        try {
+            return e.replace(new RegExp("(" + toks.join("|") + ")", "gi"), "<mark>$1</mark>");
+        } catch {
+            return e;
+        }
+    }
+
+    /* ---- reactive pipeline (rebuilt per seed) ---- */
+    let items = null, search = null, deb = null, stopEffect = null;
+    const rawQuery = signal("");
+    const staleIds = new Set();
+
+    function renderPipeline(qstr) {
+        const norm = normalize(qstr);
+        setText(elPlNorm, norm || "--");
+        const toks = tokenize(norm);
+        const grams = gramsOf(toks.join(" "));
+        if (!grams.length) {
+            elPlGrams.innerHTML = '<span class="gram" style="color:var(--faint);border-color:var(--line)">--</span>';
+            return;
+        }
+        const shown = grams.slice(0, 26);
+        elPlGrams.innerHTML = shown.map((g) => `<span class="gram">${esc(g.replace(/ /g, "\u00b7"))}</span>`).join("") + (grams.length > shown.length ? `<span class="gram" style="color:var(--faint)">+${grams.length - shown.length}</span>` : "");
+    }
+
+    function renderResults(list, qstr) {
+        if (!list.length) {
+            elResults.innerHTML = '<div class="empty">no matches</div>';
+            return;
+        }
+        const qtokens = tokenize(normalize(qstr));
+        const max = list[0].score || 1;
+        let html = "";
+        for (let i = 0; i < list.length; i++) {
+            const it = list[i].item, sc = list[i].score;
+            const ex = explain(it, qtokens);
+            const tagcls = ex.tier === "exact" ? "b-exact" : ex.tier === "prefix" ? "b-prefix" : ex.tier === "sub" ? "b-sub" : "b-fuzzy";
+            const tierTxt = ex.tier === "none" ? "match" : ex.tier === "fuzzy" ? `fuzzy d=${ex.dist}` : ex.tier === "sub" ? "substring" : ex.tier;
+            const badge = ex.tier === "none" ? "" : `<span class="badge ${tagcls}">${ex.field} &middot; ${tierTxt}</span>`;
+            const tags = (Array.isArray(it.tags) ? it.tags : []).map((t) => `<span class="tagc">${esc(String(t))}</span>`).join("");
+            const w = Math.max(4, Math.round((sc / max) * 100));
+            html += `<li class="res"><div class="rank">${i + 1}</div><div>
+      <div class="title">${highlight(String(it.title || ""), qtokens)}</div>
+      <div class="body">${highlight(String(it.body || ""), qtokens)}</div>
+      <div class="tags">${tags}${badge}</div>
+      <div class="scorebar"><div class="track"><div class="fill green" style="width:${w}%"></div></div><span class="score-n">${sc.toFixed(2)}</span></div>
+    </div></li>`;
+        }
+        elResults.innerHTML = html;
+    }
+
+    function renderDataset() {
+        const raw = unwrap(items);
+        const n = raw.length;
+        const count = Math.min(VISIBLE, n);
+        let html = "";
+        for (let i = 0; i < count; i++) {
+            const it = raw[i];
+            const tags = (Array.isArray(it.tags) ? it.tags : []).map((t) => `<span class="tagc">${esc(String(t))}</span>`).join("");
+            const edited = staleIds.has(it.id) ? " edited" : "";
+            html += `<li class="row${edited}" data-idx="${i}"><div>
+      <input class="titin" value="${esc(String(it.title || ""))}" spellcheck="false">
+      <div class="rbody">${esc(String(it.body || ""))}</div>
+      <div class="rtags">${tags}</div>
+    </div><button class="rm" title="remove">\u00d7</button></li>`;
+        }
+        elDataset.innerHTML = html;
+        setText(elMore, n > VISIBLE ? `showing ${VISIBLE} of ${fmtInt(n)} items \u2014 the rest are indexed and searchable, just not listed` : "");
+    }
+
+    function updateStats() {
+        setText(elStItems, fmtInt(search.size));
+        setText(elStGrams, fmtInt(search.stats().grams));
+    }
+
+    function updateSyncUI() {
+        if (staleIds.size > 0) {
+            elSyncWrap.classList.remove("hidden");
+            setText(elStaleN, String(staleIds.size));
+        } else elSyncWrap.classList.add("hidden");
+    }
+
+    /* ---- scope (zero-GC ring buffer) ---- */
+    const cv = $("scope"), ctx = cv.getContext("2d");
+    const SCAP = 160;
+    const sVal = new Float32Array(SCAP), sTyp = new Uint8Array(SCAP);
+    let sHead = 0, sCount = 0, dpr = 1;
+    // Font is fixed (the page's mono stack); build the canvas font string once per
+    // resize so the rAF loop never touches getComputedStyle (which forces a style flush).
+    const SCOPE_FONT_STACK = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    let scopeFont = "10px " + SCOPE_FONT_STACK;
+
+    function pushSample(v, t) {
+        sVal[sHead] = v;
+        sTyp[sHead] = t;
+        sHead = (sHead + 1) % SCAP;
+        if (sCount < SCAP) sCount++;
+    }
+
+    function resizeScope() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        cv.width = cv.clientWidth * dpr;
+        cv.height = cv.clientHeight * dpr;
+        scopeFont = (10 * dpr) + "px " + SCOPE_FONT_STACK;
+    }
+
+    const GRID = "rgba(95,227,159,0.07)", GREEN = "rgba(95,227,159,0.95)", GREEN_GLOW = "rgba(95,227,159,0.5)",
+        AMBER = "rgba(245,185,66,0.95)", AMBER_GLOW = "rgba(245,185,66,0.55)";
+
+    function drawScope() {
+        const W = cv.width, H = cv.height;
+        ctx.clearRect(0, 0, W, H);
+        const step = 28 * dpr;
+        ctx.strokeStyle = GRID;
+        ctx.lineWidth = 1;
+        for (let x = W; x > 0; x -= step) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, H);
+            ctx.stroke();
+        }
+        for (let y = 0; y < H; y += step) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(W, y);
+            ctx.stroke();
+        }
+        // auto-scale (min 200us so a quiet trace isn't jumpy)
+        let maxV = 200;
+        for (let k = 0; k < sCount; k++) {
+            const v = sVal[k];
+            if (v > maxV) maxV = v;
+        }
+        const pad = 10 * dpr, plotH = H - pad * 2;
+        const start = (sHead - sCount + SCAP) % SCAP;
+        // baseline
+        ctx.strokeStyle = "rgba(120,170,145,0.18)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, H - pad);
+        ctx.lineTo(W, H - pad);
+        ctx.stroke();
+        if (sCount > 1) {
+            const dx = W / (SCAP - 1);
+            ctx.lineWidth = 1.6 * dpr;
+            ctx.strokeStyle = GREEN;
+            ctx.shadowBlur = 8 * dpr;
+            ctx.shadowColor = GREEN_GLOW;
+            ctx.beginPath();
+            for (let k = 0; k < sCount; k++) {
+                const idx = (start + k) % SCAP;
+                const x = k * dx;
+                const y = (H - pad) - (sVal[idx] / maxV) * plotH;
+                if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+            // amber markers for reconcile samples
+            for (let k = 0; k < sCount; k++) {
+                const idx = (start + k) % SCAP;
+                if (sTyp[idx] === 1) {
+                    const x = k * dx, y = (H - pad) - (sVal[idx] / maxV) * plotH;
+                    ctx.fillStyle = AMBER;
+                    ctx.shadowBlur = 10 * dpr;
+                    ctx.shadowColor = AMBER_GLOW;
+                    ctx.beginPath();
+                    ctx.arc(x, y, 2.6 * dpr, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+                }
+            }
+            // head dot
+            const last = (sHead - 1 + SCAP) % SCAP;
+            const hx = (sCount - 1) * dx, hy = (H - pad) - (sVal[last] / maxV) * plotH;
+            ctx.fillStyle = sTyp[last] === 1 ? AMBER : GREEN;
+            ctx.beginPath();
+            ctx.arc(hx, hy, 2.2 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        // scale readout
+        ctx.fillStyle = "rgba(109,132,122,0.8)";
+        ctx.font = scopeFont;
+        ctx.fillText(Math.round(maxV) + " \u00b5s", 6 * dpr, 12 * dpr);
+        requestAnimationFrame(drawScope);
+    }
+
+    /* ---- timing ---- */
+    function measure(fn) {
+        const t0 = performance.now();
+        fn();
+        return performance.now() - t0;
+    }
+
+    function rebuildCost() {
+        const arr = unwrap(items).slice();
+        const t0 = performance.now();
+        const tmp = createSearchIndex(arr, OPTS);
+        const dt = performance.now() - t0;
+        tmp.dispose();
+        return dt;
+    }
+
+    function reportPerf(recMs, rebMs) {
+        setText(elRecMs, fmtMs(recMs));
+        setText(elRebMs, fmtMs(rebMs));
+        const maxMs = Math.max(recMs, rebMs, 1e-4);
+        elBarRec.style.width = (recMs / maxMs * 100) + "%";
+        elBarReb.style.width = (rebMs / maxMs * 100) + "%";
+        const sp = rebMs / Math.max(recMs, 1e-4);
+        setText(elSpeedup, sp >= 1.05 ? sp.toFixed(1) + "x faster" : "comparable at this size");
+        elPerfNote.style.display = "none";
+        pushSample(Math.min(recMs * 1000, 6000), 1);
+    }
+
+    /* ---- mutations ---- */
+    function doMutation(fn) {
+        const rec = measure(fn);
+        const reb = rebuildCost();
+        reportPerf(rec, reb);
+        updateStats();
+    }
+
+    function addItem() {
+        const title = $("add-title").value.trim();
+        if (!title) {
+            $("add-title").focus();
+            return;
+        }
+        const body = $("add-body").value.trim();
+        const tags = $("add-tags").value.trim().split(/\s+/).filter(Boolean);
+        const it = {id: nextId++, title, body, tags};
+        doMutation(() => items.unshift(it));     // unshift so it appears at the top of the list
+        $("add-title").value = "";
+        $("add-body").value = "";
+        $("add-tags").value = "";
+        renderDataset();
+        elDataPanel.classList.remove("flash");
+        void elDataPanel.offsetWidth;
+        elDataPanel.classList.add("flash");
+    }
+
+    function removeItem(idx) {
+        const raw = unwrap(items);
+        const it = raw[idx];
+        if (!it) return;
+        staleIds.delete(it.id);
+        doMutation(() => items.splice(idx, 1));
+        renderDataset();
+        updateSyncUI();
+    }
+
+    function commitEdit(idx, value, rowEl) {
+        const raw = unwrap(items);
+        const it = raw[idx];
+        if (!it || value === it.title) return;
+        items[idx].title = value;            // in-place field edit: NOT auto-reconciled
+        tokCache.delete(it);                 // its cached tokens are now stale
+        staleIds.add(it.id);
+        if (rowEl) rowEl.classList.add("edited");
+        updateSyncUI();
+    }
+
+    function doSync() {
+        doMutation(() => search.sync());
+        staleIds.clear();
+        updateSyncUI();
+        renderDataset();
+        elDataPanel.classList.remove("flash");
+        void elDataPanel.offsetWidth;
+        elDataPanel.classList.add("flash");
+    }
+
+    /* ---- seed / rebuild reactive graph ---- */
+    function seed(n) {
+        if (stopEffect) stopEffect();
+        if (deb) deb.dispose();
+        if (search) search.dispose();
+        tokCache = new WeakMap();
+        staleIds.clear();
+        items = store(buildDataset(n));
+        search = createSearchIndex(items, OPTS);
+        deb = debounce(() => rawQuery(), 110);
+        const results = search.query(deb);
+        stopEffect = effect(() => {
+            const qstr = deb();
+            renderPipeline(qstr);
+            const t0 = performance.now();
+            const r = results();
+            const dt = performance.now() - t0;
+            renderResults(r, qstr);
+            setText(elPlCount, String(r.length));
+            if (dt > 0.0015) {
+                setText(elStQ, fmtMs(dt));
+                pushSample(Math.min(dt * 1000, 6000), 0);
+            }
+        });
+        renderDataset();
+        updateStats();
+        updateSyncUI();
+    }
+
+    /* ---- events ---- */
+    elQ.addEventListener("input", () => rawQuery.set(elQ.value));
+    $("add-btn").addEventListener("click", addItem);
+    $("add-tags").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") addItem();
+    });
+    $("sync-btn").addEventListener("click", doSync);
+    elDataset.addEventListener("change", (e) => {
+        const inp = e.target.closest(".titin");
+        if (!inp) return;
+        const row = inp.closest(".row");
+        commitEdit(+row.dataset.idx, inp.value, row);
+    });
+    elDataset.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && e.target.closest(".titin")) e.target.blur();
+    });
+    elDataset.addEventListener("click", (e) => {
+        const b = e.target.closest(".rm");
+        if (!b) return;
+        removeItem(+b.closest(".row").dataset.idx);
+    });
+    $("seg").addEventListener("click", (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        for (const x of e.currentTarget.children) x.classList.toggle("on", x === b);
+        seed(+b.dataset.n);
+    });
+    window.addEventListener("resize", resizeScope);
+
+    /* ---- go ---- */
+    seed(500);
+    resizeScope();
+    requestAnimationFrame(drawScope);
+</script>
+</body>
+</html>

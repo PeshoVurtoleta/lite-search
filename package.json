@@ -1,0 +1,71 @@
+{
+  "name": "@zakkster/lite-search",
+  "version": "1.0.0",
+  "description": "Fuzzy search over a @zakkster/lite-store array with an index that maintains itself incrementally: trigram candidate generation, bounded zero-allocation Levenshtein ranking, weighted multi-field scoring. Zero runtime dependencies.",
+  "type": "module",
+  "main": "./Search.js",
+  "types": "./Search.d.ts",
+  "exports": {
+    ".": {
+      "types": "./Search.d.ts",
+      "node": "./Search.js",
+      "import": "./Search.js",
+      "default": "./Search.js"
+    }
+  },
+  "files": [
+    "Search.js",
+    "Search.d.ts",
+    "llms.txt",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test --test-reporter=spec test/*.test.mjs",
+    "test:gc": "node --expose-gc --test --test-reporter=spec test/*.test.mjs",
+    "bench": "node --expose-gc bench/bench.mjs",
+    "verify": "npm run test:gc && npm run bench"
+  },
+  "keywords": [
+    "search",
+    "fuzzy",
+    "fuzzy-search",
+    "trigram",
+    "levenshtein",
+    "full-text",
+    "incremental",
+    "index",
+    "reactive",
+    "signal",
+    "lite",
+    "zero-dependency",
+    "zero-gc"
+  ],
+  "author": "Zahary Shinikchiev",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PeshoVurtoleta/lite-search.git"
+  },
+  "homepage": "https://github.com/PeshoVurtoleta/lite-search#readme",
+  "bugs": {
+    "url": "https://github.com/PeshoVurtoleta/lite-search/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/PeshoVurtoleta"
+  },
+  "peerDependencies": {
+    "@zakkster/lite-store": "^1.0.0",
+    "@zakkster/lite-signal": "^1.1.5"
+  },
+  "devDependencies": {
+    "@zakkster/lite-signal": "^1.1.5",
+    "@zakkster/lite-store": "^1.0.0"
+  }
+}
