@@ -1,6 +1,6 @@
 {
   "name": "@zakkster/lite-search",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fuzzy search over a @zakkster/lite-store array with an index that maintains itself incrementally: trigram candidate generation, bounded zero-allocation Levenshtein ranking, weighted multi-field scoring. Zero runtime dependencies.",
   "type": "module",
   "main": "./Search.js",
